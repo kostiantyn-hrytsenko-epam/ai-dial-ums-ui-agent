@@ -16,24 +16,29 @@ class DialClient:
     """Handles AI model interactions and integrates with MCP client"""
 
     def __init__(
-            self,
-            api_key: str,
-            endpoint: str,
-            model: str,
-            tools: list[dict[str, Any]],
-            tool_name_client_map: dict[str, HttpMCPClient | StdioMCPClient]
+        self,
+        api_key: str,
+        endpoint: str,
+        model: str,
+        tools: list[dict[str, Any]],
+        tool_name_client_map: dict[str, HttpMCPClient | StdioMCPClient],
     ):
-        #TODO:
+        # TODO:
         # 1. set tools, tool_name_client_map and model
         # 2. Create AsyncAzureOpenAI as `async_openai` with:
         #   - api_key=api_key
         #   - azure_endpoint=endpoint
         #   - api_version=""
-        raise NotImplementedError()
+        self.tools = tools
+        self.tool_name_client_map = tool_name_client_map
+        self.model = model
+        self.async_openai = AsyncAzureOpenAI(
+            api_key=api_key, azure_endpoint=endpoint, api_version=""
+        )
 
     async def response(self, messages: list[Message]) -> Message:
         """Non-streaming completion with tool calling support"""
-        #TODO:
+        # TODO:
         # 1. Create chat completions request (self.async_openai.chat.completions.create) and get it as `response`
         # 2. Create message `ai_message`
         # 3. Check if message contains tool_calls, if yes, then add them as tool_calls
@@ -42,14 +47,35 @@ class DialClient:
         #       - call `_call_tools(ai_message, messages)`
         #       - make recursive call with messages to process further
         # 5. return ai_message
-        raise NotImplementedError()
+        response = await self.async_openai.chat.completions.create(
+            model=self.model,
+            messages=[msg.to_dict() for msg in messages],
+            tools=self.tools,
+        )
 
-    async def stream_response(self, messages: list[Message]) -> AsyncGenerator[str, None]:
+        choice = response.choices[0]
+        ai_message = Message(role=Role.ASSISTANT, content=choice.message.content or "")
+
+        if choice.message.tool_calls:
+            ai_message.tool_calls = [
+                tool_call.model_dump() for tool_call in choice.message.tool_calls
+            ]
+
+        if ai_message.tool_calls:
+            messages.append(ai_message)
+            await self._call_tools(ai_message, messages)
+            return await self.response(messages)
+
+        return ai_message
+
+    async def stream_response(
+        self, messages: list[Message]
+    ) -> AsyncGenerator[str, None]:
         """
         Streaming completion with tool calling support.
         Yields SSE-formatted chunks.
         """
-        #TODO:
+        # TODO:
         # 1. Create chat completions request (self.async_openai.chat.completions.create) and get it as `stream`
         # 2. Create empty sting and assign it to `content_buffer` variable (we will collect content while streaming)
         # 3. Create empty array with `tool_deltas` variable name
@@ -73,11 +99,53 @@ class DialClient:
         # 7. Create final chunk dict: {"choices": [{"delta": {}, "index": 0, "finish_reason": "stop"}]}
         # 8. yield f"data: {json.dumps(final_chunk)}\n\n"
         # 9. yield "data: [DONE]\n\n"
-        raise NotImplementedError()
+        stream = await self.async_openai.chat.completions.create(
+            model=self.model,
+            messages=[msg.to_dict() for msg in messages],
+            tools=self.tools,
+            stream=True,
+        )
+
+        content_buffer = ""
+        tool_deltas = []
+
+        async for chunk in stream:
+            delta = chunk.choices[0].delta
+
+            if delta.content:
+                chunk_data = {
+                    "choices": [
+                        {
+                            "delta": {"content": delta.content},
+                            "index": 0,
+                            "finish_reason": None,
+                        }
+                    ]
+                }
+                yield f"data: {json.dumps(chunk_data)}\n\n"
+                content_buffer += delta.content
+
+            if delta.tool_calls:
+                tool_deltas.extend(delta.tool_calls)
+
+        if tool_deltas:
+            tool_calls = self._collect_tool_calls(tool_deltas)
+            ai_message = Message(
+                role=Role.ASSISTANT, content=content_buffer, tool_calls=tool_calls
+            )
+            messages.append(ai_message)
+            await self._call_tools(ai_message, messages)
+            async for chunk in self.stream_response(messages):
+                yield chunk
+            return
+
+        final_chunk = {"choices": [{"delta": {}, "index": 0, "finish_reason": "stop"}]}
+        yield f"data: {json.dumps(final_chunk)}\n\n"
+        yield "data: [DONE]\n\n"
 
     def _collect_tool_calls(self, tool_deltas):
         """Convert streaming tool call deltas to complete tool calls"""
-        #TODO:
+        # TODO:
         # 1. Create `tool_dict` with `defaultdict(lambda: {"id": None, "function": {"arguments": "", "name": None}, "type": None})`
         # 2. Iterate through tool_deltas and:
         #       - get delta index
@@ -86,11 +154,32 @@ class DialClient:
         #       - if delta has arguments (function.arguments) the add to `tool_dict[idx]["function"]["arguments"]`
         #       - if delta has type then add it to `tool_dict[idx]["type"]`
         # 3. Create list from `tool_dict` values and return it
-        raise NotImplementedError()
+        tool_dict = defaultdict(
+            lambda: {
+                "id": None,
+                "function": {"arguments": "", "name": None},
+                "type": None,
+            }
+        )
 
-    async def _call_tools(self, ai_message: Message, messages: list[Message], silent: bool = False):
+        for delta in tool_deltas:
+            idx = delta.index
+            if delta.id:
+                tool_dict[idx]["id"] = delta.id
+            if delta.function and delta.function.name:
+                tool_dict[idx]["function"]["name"] = delta.function.name
+            if delta.function and delta.function.arguments:
+                tool_dict[idx]["function"]["arguments"] += delta.function.arguments
+            if delta.type:
+                tool_dict[idx]["type"] = delta.type
+
+        return list(tool_dict.values())
+
+    async def _call_tools(
+        self, ai_message: Message, messages: list[Message], silent: bool = False
+    ):
         """Execute tool calls using MCP client"""
-        #TODO:
+        # TODO:
         # Iterate through ai_message tool_calls:
         # 1. Get tool name from tool call (function.name)
         # 2. Load tool arguments from tool call (function.arguments) through `json.loads`
@@ -99,4 +188,35 @@ class DialClient:
         #    `messages`, and `continue`
         # 5. Make tool call with MCP client (its async!)
         # 6. Add tool message with content with tool execution result to `messages`
-        raise NotImplementedError()
+        for tool_call in ai_message.tool_calls or []:
+            tool_name = tool_call["function"]["name"]
+            tool_args = json.loads(tool_call["function"]["arguments"])
+
+            mcp_client = self.tool_name_client_map.get(tool_name)
+
+            if not mcp_client:
+                tool_message = Message(
+                    role=Role.TOOL,
+                    content=f"Tool '{tool_name}' not found in available tools",
+                    tool_call_id=tool_call.get("id"),
+                )
+                messages.append(tool_message)
+                continue
+
+            try:
+                result = await mcp_client.call_tool(tool_name, tool_args)
+                tool_message = Message(
+                    role=Role.TOOL,
+                    content=str(result)
+                    if result is not None
+                    else "Tool executed successfully but returned no result",
+                    tool_call_id=tool_call.get("id"),
+                )
+            except Exception as e:
+                tool_message = Message(
+                    role=Role.TOOL,
+                    content=f"Error executing tool '{tool_name}': {str(e)}",
+                    tool_call_id=tool_call.get("id"),
+                )
+
+            messages.append(tool_message)
