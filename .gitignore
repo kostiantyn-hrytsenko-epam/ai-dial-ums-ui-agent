@@ -1,0 +1,4 @@
+.idea
+__pycache__
+generated
+microwave_faiss_index

@@ -163,7 +163,7 @@ class ConversationManager:
         if stream:
             return self._stream_chat(conversation_id, messages)
         else:
-            return await self._non_stream_chat(conversation_id, messages)
+            return self._non_stream_chat(conversation_id, messages)
 
     async def _stream_chat(
         self,

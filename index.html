@@ -262,10 +262,21 @@
             line-height: 1.3;
         }
 
-        .message-bubble h1 { font-size: 1.8em; }
-        .message-bubble h2 { font-size: 1.5em; }
-        .message-bubble h3 { font-size: 1.3em; }
-        .message-bubble h4 { font-size: 1.1em; }
+        .message-bubble h1 {
+            font-size: 1.8em;
+        }
+
+        .message-bubble h2 {
+            font-size: 1.5em;
+        }
+
+        .message-bubble h3 {
+            font-size: 1.3em;
+        }
+
+        .message-bubble h4 {
+            font-size: 1.1em;
+        }
 
         .message-bubble p {
             margin: 8px 0;
@@ -392,8 +403,12 @@
         }
 
         @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
+            0% {
+                transform: rotate(0deg);
+            }
+            100% {
+                transform: rotate(360deg);
+            }
         }
 
         @media (max-width: 768px) {
@@ -500,7 +515,7 @@
             const response = await fetch(`${API_URL}/conversations`);
             const conversations = await response.json();
             conversationsList.innerHTML = '';
-            
+
             if (conversations.length === 0) {
                 conversationsList.innerHTML = `
                     <div style="text-align: center; padding: 20px; color: #6c757d;">
@@ -594,7 +609,7 @@
         messagesContainer.innerHTML = '';
 
         const validMessages = conversationHistory.filter(msg =>
-            (msg.role === 'user' || msg.role === 'assistant') &&
+            (msg.role === 'user' || msg.role === 'assistant' || msg.role === 'tool') &&
             msg.content != null &&
             msg.content.trim() !== ''
         );
@@ -613,7 +628,7 @@
         }
 
         validMessages.forEach(msg => {
-            addMessage(msg.role, msg.content, false, msg.role === 'assistant');
+            addMessage(msg.role, msg.content, false, ['assistant', 'tool'].includes(msg.role));
         });
     }
 
@@ -639,13 +654,13 @@
             if (!response.ok) {
                 throw new Error('Failed to delete conversation');
             }
-            
+
             if (conversationId === currentConversationId) {
                 currentConversationId = null;
                 conversationHistory = [];
                 renderMessages();
             }
-            
+
             await loadConversations();
         } catch (error) {
             console.error('Error deleting conversation:', error);
@@ -741,7 +756,7 @@
                 currentConversationId = newConversation.id;
                 await loadConversations();
             }
-            
+
             const response = await fetch(`${API_URL}/conversations/${currentConversationId}/chat`, {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},

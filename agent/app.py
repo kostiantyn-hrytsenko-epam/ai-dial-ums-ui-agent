@@ -74,7 +74,7 @@ async def lifespan(app: FastAPI):
 
     # Initialize DialClient
     dial_client = DialClient(
-        api_key=os.getenv("DIAL_API_KEY", ""),
+        api_key=os.getenv("YOUR_DIAL_API_KEY", ""),
         endpoint="https://ai-proxy.lab.epam.com",
         model="gpt-4o",
         tools=tools,
@@ -222,23 +222,21 @@ async def chat(conversation_id: str, request: ChatRequest):
             status_code=503, detail="Conversation manager not initialized"
         )
 
+    result = await conversation_manager.chat(
+        user_message=request.message,
+        conversation_id=conversation_id,
+        stream=request.stream
+    )
+
     if request.stream:
-
-        async def stream_generator():
-            async for chunk in conversation_manager.chat(
-                request.message, conversation_id, stream=True
-            ):
-                yield chunk
-
-        return StreamingResponse(stream_generator(), media_type="text/event-stream")
+        logger.debug("Returning streaming response...")
+        return StreamingResponse(
+            result,
+            media_type="text/event-stream"
+        )
     else:
-        result = await conversation_manager.chat(
-            request.message, conversation_id, stream=False
-        )
-        return ChatResponse(
-            content=result.get("content", ""),
-            conversation_id=result.get("conversation_id", ""),
-        )
+        logger.debug("Returning non-streaming response...")
+        return ChatResponse(**result)
 
 
 if __name__ == "__main__":
